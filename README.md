@@ -2,6 +2,41 @@
 
 ## Which config should I run?
 
+**Default (v3): `PROFILE=hyperflare-0.3-dflash2`** — one unified server config for both single-stream and 8 concurrent agents, strictly lossless BF16 target verification. Measured Nov 25, 2026 on one GB10 (cooldown-controlled interleaved runs; full summary in [`results/v3/summary.json`](results/v3/summary.json)).
+
+| Workload | v2 Default (`B0` / `B` / `Bw`) | **v3 Default (`hyperflare-0.3-dflash2`)** | Gain |
+|---|---|---|---|
+| Single-stream decode (`score_v2.py --single`) | 52.22 tok/s (`B0`) · 56.08 (`M1`) | **68.66 tok/s** (math **79.1**, struct **77.4**, code **76.6**) | **+31.5%** vs `B0` |
+| 32K prefill (prose / code) | 13.96 s / 14.03 s (`B0`) | **11.04 s** / **11.55 s** | **-2.9 s (+26%)** / **-2.5 s (+21%)** |
+| 8K prefill (code) | 3.01 s (`B0`) | **2.62 s** | **-0.39 s (+15%)** |
+| 1 agent (`L1`, 6 turns) | 38.3 tok/s / 39.9 s (`Bw`) | **44.3 tok/s / 34.7 s** (fresh) · **42.3–45.4 tok/s** (warm) | **+15–17% (-5 s)** |
+| 8 agents — **fresh cold server** (`L8`, 48 turns) | 80.5–81.1 tok/s / 144.5–148.6 s (`B`/`BR`, p90 TTFT 19.6 s) | **96.4 tok/s / 120.2–125.4 s** (**p90 TTFT 5.3–7.5 s**) | **+19.3% (-22 to -26 s, ~3× lower p90 TTFT)** |
+| 8 agents — **warmed** (`L8`, `--prewarm 1`) | 88.3 tok/s / 132.4 s (`Bw`) | **97.8 tok/s avg** (**99.1 tok/s / 117.3 s** peak) | **+10.8% (-10 to -15 s)** |
+| Quality (pinned Docker GSM8K 50 + HumanEval 20) | 62/70 (`s405`), 61/70 (`s406`), 12/70 seed-identical | **64/70 (`s405`)**, **63/70 (`s406`)**, **47/70 seed-identical** | Lossless (+2/70, 4× more deterministic) |
+| Long-context needle (155,337 tokens) | — | **3/3 hits** in 54.5 s (0 swap, 0 errors, 7.2 GiB free) | Verified |
+
+**What changed in v3:**
+- Updated to `NVIDIA/hyperflare-inference@1e78f080` + `local-inference-lab/hyperflare-recipes@39c157a4` (FlashInfer `0d48af53`, fixing SM121 FP32 HyperConnection norm `#138` and adding BF16 TC-GEMV `#136`, DFlash2 `#18`, and fused QSA `#21`).
+- **Dropped `--mixed-prefill`** (which only fired on ~3% of prefill steps under `FLARE_PREFILL_PRIORITY=16`) to unlock **`--force-moe-decode-a16`** (W4A16 routed MoE in decode/verify + A4 prefill, `-17.1 ms/step` at `M=40`), shrinking the core from 159 to **59 graphs** (`78.1 GB`, ~79 min export, 24 s startup).
+- Added **`--draft-head-quantization nvfp4`** (`-3.9 ms/step`, draft head only; target `lm_head` stays exact BF16) and **`--online-mxfp8`** (online MXFP8 draft body).
+- Added **`--embedding-table-resident-scales --embedding-table-cache-size 1G --embedding-table-workers 4`**: halves PLE/Engram NVMe IOPS (`1.27M -> 641K`) and cuts 32K prefill by `-0.66 s` while keeping 168 free GDN snapshots.
+- Added two small opt-in Helios scheduler patches ([`patches/hyperflare-0.3/README.md`](patches/hyperflare-0.3/README.md)):
+  - `FLARE_COLD_CHECKPOINT_PRIOR=1`: eliminates fresh-server 0% first-turn caching (`0% -> 77%`).
+  - `FLARE_SPEC_WIDTH_BY_BATCH=1:7,2:6,4:5,8:5`: runs `d6` at `B=1` and `d4` at `B=4..8` (the `M=40` W4A16 MoE sweet spot) with zero adaptive warmup or padded calibration overhead.
+- Node-level `nsys --cuda-graph-trace=node` profiling confirmed **99.5% active GPU duty cycle** (`p50` inter-step bubble `0.31 ms`).
+
+## Run it
+
+```bash
+git clone https://github.com/sxuff/qwen38-flash-next-flare && cd qwen38-flash-next-flare && ./run.sh
+```
+
+`./run.sh` (and `--mode agents` / `--mode single`) now builds and serves `PROFILE=hyperflare-0.3-dflash2` (~79 min first export on GB10, 59 graphs, 78.1 GB). Earlier profiles remain available: `PROFILE=hyperflare-mtp-mixed ./run.sh` (v2 arm B) and `PROFILE=flare-mtp-mixed ./run.sh` (v1 arm A).
+
+---
+
+## v2 comparison (Nov 12–13, 2026)
+
 Measured Nov 12–13, 2026 on one GB10: this recipe (A, Flare `ca1f960`) against NVIDIA's newer Hyperflare engine with MTP (B) and with the DFlash2 drafter (D). Headline: **time until every agent's six turns are done**, lower is better, on an engine that has already served a few requests, as a running agent server has. Mean of five runs at 1 and 8 agents, three at 2 and 4. Raw numbers and every pin: [`results/v2`](results/v2).
 
 | Workload | Fastest | Its time | This recipe (A) | Margin over A |

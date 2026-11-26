@@ -22,6 +22,11 @@ if [ ! -d "$FLARE_SRC/.git" ]; then
 fi
 git -C "$FLARE_SRC" checkout --quiet "$FLARE_COMMIT"
 
+if [ -n "$RECIPES_COMMIT" ]; then
+  bash "$RECIPE_DIR/scripts/setup-split-recipes.sh"
+  exit
+fi
+
 for PATCH in "$RECIPE_DIR/$PATCH_DIR"/*.patch; do
   if git -C "$FLARE_SRC" apply --check "$PATCH" 2>/dev/null; then
     git -C "$FLARE_SRC" apply "$PATCH"

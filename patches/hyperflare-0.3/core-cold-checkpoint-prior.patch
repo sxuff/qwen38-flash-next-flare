@@ -1,0 +1,93 @@
+diff --git a/helios/src/scheduler/checkpoints.rs b/helios/src/scheduler/checkpoints.rs
+index 223bf335..0b4d2246 100644
+--- a/helios/src/scheduler/checkpoints.rs
++++ b/helios/src/scheduler/checkpoints.rs
+@@ -82,6 +82,24 @@ pub(super) struct CapturePlan {
+     budget: bool,
+ }
+ 
++
++/// When FLARE_COLD_CHECKPOINT_PRIOR=1 (or true), estimate unmeasured prefill and snapshot
++/// durations linearly from any measured prefill rate (or a 400 us/token, 0.5 ms snapshot prior)
++/// so a freshly started engine can snapshot shared message boundaries on its very first request.
++fn cold_checkpoint_prior() -> bool {
++    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ENABLED.get_or_init(|| {
++        std::env::var("FLARE_COLD_CHECKPOINT_PRIOR")
++            .ok()
++            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
++            .unwrap_or(false)
++    })
++}
++
++fn snapshot_copy_prior_ns() -> u64 {
++    500_000
++}
++
+ fn allowance(work: u64, fraction: f64) -> u64 {
+     ((work as f64) * fraction).floor().min(u64::MAX as f64) as u64
+ }
+@@ -183,6 +201,20 @@ impl RequestScheduler {
+         };
+         let has_terminal_catalog =
+             !request.prompt_logprobs && !self.terminal_prefill_catalog.is_empty();
++        let fallback_ns_per_tok = if cold_checkpoint_prior() {
++            let measured = catalog
++                .iter()
++                .filter_map(|&cap| {
++                    self.costs
++                        .duration(request.prefill_kind(), 1, cap)
++                        .filter(|&nanos| nanos != 0)
++                        .map(|nanos| (nanos / (cap.max(1) as u64)).max(1))
++                })
++                .min();
++            Some(measured.unwrap_or(400_000))
++        } else {
++            None
++        };
+         catalog
+             .iter()
+             .map(|&capacity| {
+@@ -191,7 +223,10 @@ impl RequestScheduler {
+                 let prefill_ns = self
+                     .costs
+                     .duration(request.prefill_kind(), 1, capacity)
+-                    .filter(|&nanos| nanos != 0);
++                    .filter(|&nanos| nanos != 0)
++                    .or_else(|| {
++                        fallback_ns_per_tok.map(|rate| (capacity as u64).saturating_mul(rate))
++                    });
+                 if !has_terminal_catalog {
+                     return PrefillCatalogCost {
+                         capacity,
+@@ -424,7 +459,9 @@ impl RequestScheduler {
+         let Some(prefill) = accounting.initial_prefill_ns else {
+             return (accounting, true, false);
+         };
+-        let Some(copy_ns) = self.costs.fresh_duration(GraphKind::Snapshot, 1) else {
++        let Some(copy_ns) = self.costs.fresh_duration(GraphKind::Snapshot, 1).or_else(|| {
++            cold_checkpoint_prior().then(snapshot_copy_prior_ns)
++        }) else {
+             return (accounting, true, false);
+         };
+         let mut unknown = false;
+@@ -727,7 +764,7 @@ impl RequestScheduler {
+         if capture.role == RetentionRole::Anchor {
+             return Ok(true);
+         }
+-        if self.costs.fresh_duration(GraphKind::Snapshot, 1).is_none() {
++        if self.costs.fresh_duration(GraphKind::Snapshot, 1).is_none() && !cold_checkpoint_prior() {
+             return Ok(false);
+         }
+         let accounting = &self.request(handle)?.checkpoints;
+@@ -788,7 +825,9 @@ impl RequestScheduler {
+         let (mut accounting, _, _) = self.checkpoint_selection(request);
+         accounting.cuts.clear();
+         accounting.reserved_ns = 0;
+-        let Some(cost) = self.costs.fresh_duration(GraphKind::Snapshot, 1) else {
++        let Some(cost) = self.costs.fresh_duration(GraphKind::Snapshot, 1).or_else(|| {
++            cold_checkpoint_prior().then(snapshot_copy_prior_ns)
++        }) else {
+             self.stats.checkpoint_skip_unknown_cost += 1;
+             return Ok(None);
+         };

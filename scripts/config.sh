@@ -8,8 +8,8 @@
 # Each mode names a PROFILE below; PROFILE can also be set directly.
 MODE=${MODE:-agents}
 case "$MODE" in
-  agents) DEFAULT_PROFILE=hyperflare-mtp-mixed ;;
-  single) DEFAULT_PROFILE=hyperflare-mtp-mixed ;;
+  agents) DEFAULT_PROFILE=hyperflare-0.3-dflash2 ;;
+  single) DEFAULT_PROFILE=hyperflare-0.3-dflash2 ;;
   *) echo "unknown MODE=$MODE (agents or single)" >&2; return 2 2>/dev/null || exit 2 ;;
 esac
 PROFILE=${PROFILE:-$DEFAULT_PROFILE}
@@ -19,7 +19,21 @@ PROFILE=${PROFILE:-$DEFAULT_PROFILE}
 #   hyperflare-mtp-mixed  v2 arm B: Hyperflare 8a887202 + patches/hyperflare/, MTP, mixed prefill
 #   hyperflare-mtp        v2 arm C: as B with separate prefill and verification graphs
 #   hyperflare-dflash2    v2 arm D: as C with the DFlash2 drafter instead of the MTP module
+P_RECIPES_COMMIT=""
 case "$PROFILE" in
+  hyperflare-0.3-mtp-mixed|hyperflare-0.3-dflash2)
+    P_REPO=https://github.com/NVIDIA/hyperflare-inference.git; P_COMMIT=1e78f080f975da127db998ee4bb428714b438243
+    P_SRC=$HOME/hyperflare-inference-0.3; P_PATCHES=patches/hyperflare-0.3; P_CLI=flare-cli
+    P_RECIPES_COMMIT=39c157a419af4fa187a9eecc29be8b9ebe78e519
+    P_EXPORT="--mtp-draft-tokens 5 --speculative-token-capacity 48 --mixed-prefill"
+    P_SERVE="--no-mtp-adaptive-verification --mtp-draft-tokens 3 --scheduler-policy throughput"
+    P_COLD_CHECKPOINT_PRIOR=1
+    P_SPEC_WIDTH_BY_BATCH=""
+    if [ "$PROFILE" = hyperflare-0.3-dflash2 ]; then
+      P_EXPORT="--speculative-method dflash2 --mtp-draft-tokens 6 --speculative-token-capacity 56 --draft-head-quantization nvfp4 --online-mxfp8 --force-moe-decode-a16 --mtp-only"
+      P_SERVE="--mtp-adaptive-verification --mtp-draft-tokens 6 --scheduler-policy throughput --embedding-table-resident-scales --embedding-table-cache-size 1G --embedding-table-workers 4"
+      P_SPEC_WIDTH_BY_BATCH="1:7,2:6,4:5,8:5"
+    fi ;;
   flare-mtp-mixed)
     P_REPO=https://github.com/NVIDIA/flare-local-inference.git; P_COMMIT=ca1f960edbf67d624f2d2948d2c111e8a6c8eb3c
     P_SRC=$HOME/flare-local-inference; P_PATCHES=patches; P_CLI=flare
@@ -46,6 +60,17 @@ FLARE_SRC=${FLARE_SRC:-$P_SRC}
 PATCH_DIR=${PATCH_DIR:-$P_PATCHES}
 FLARE_CLI_DIR=${FLARE_CLI_DIR:-$P_CLI}
 FLARE_BIN=${FLARE_BIN:-$FLARE_SRC/$FLARE_CLI_DIR/target/release/flare}
+RECIPES_COMMIT=$P_RECIPES_COMMIT
+RECIPES_SRC=${RECIPES_SRC:-$HOME/hyperflare-recipes-0.3}
+RECIPES_REPO=https://github.com/local-inference-lab/hyperflare-recipes.git
+
+ignition_export() {
+  if [ -n "$RECIPES_COMMIT" ]; then
+    "$FLARE_SRC/.venv/bin/python" -m hyperflare_recipes.cli export "$@"
+  else
+    "$FLARE_SRC/.venv/bin/ignition" export "$@"
+  fi
+}
 
 # NVIDIA's NVFP4 checkpoint and the package exported from it. Ignition exports into Flare's model cache
 # (~/.cache/flare/packages); export.sh records the new cache entry's path in PACKAGE_FILE, one per profile.
@@ -70,6 +95,8 @@ HOST=${HOST:-127.0.0.1}
 PORT=${PORT:-8000}
 SERVE_FLAGS=${SERVE_FLAGS:-$P_SERVE}
 PREFILL_PRIORITY=${PREFILL_PRIORITY:-16}
+COLD_CHECKPOINT_PRIOR=${COLD_CHECKPOINT_PRIOR:-${P_COLD_CHECKPOINT_PRIOR:-0}}
+SPEC_WIDTH_BY_BATCH=${SPEC_WIDTH_BY_BATCH:-${P_SPEC_WIDTH_BY_BATCH:-}}
 RUN_LOG=${RUN_LOG:-$HOME/flare-run.log}
 
 # Prefix cache on disk, off by default: with the eviction patch the GPU's 64 snapshot slots already keep 85% of each prompt

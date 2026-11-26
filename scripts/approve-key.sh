@@ -8,7 +8,8 @@ set -euo pipefail
 require_package
 "$FLARE_BIN" inspect --json "$PACKAGE" | python3 -c '
 import json, sys
-p = json.load(sys.stdin)["package"]
+d = json.load(sys.stdin)
+p = d.get("core") or d["package"]
 print("Signing key", p["publisher"]["fingerprint"], "namespace", p["publisher"]["namespace"])
 if p.get("license"):
     print("License", p["license"]["name"], p["license"].get("link", ""))'

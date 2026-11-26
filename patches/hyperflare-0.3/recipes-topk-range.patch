@@ -1,0 +1,13 @@
+diff --git a/hyperflare_recipes/recipes/qwen38/recipe.py b/hyperflare_recipes/recipes/qwen38/recipe.py
+index b355dd4..f63538e 100644
+--- a/hyperflare_recipes/recipes/qwen38/recipe.py
++++ b/hyperflare_recipes/recipes/qwen38/recipe.py
+@@ -83,7 +83,7 @@ RECIPE = Recipe(
+     name="qwen38", served_model_name="Qwen3.8-Flash-Next", prepare=prepare, usage=usage,
+     # Thinking defaults; bounds span thinking/instruct presets: https://huggingface.co/Qwen/Qwen3.8-Flash-Next#best-practices.
+     sampling_defaults=SamplingDefaults(temperature=1., top_p=.95, top_k=20,
+-        ranges={"temperature": SamplingRange(.7, 1.), "top_p": SamplingRange(.8, .95),
++        ranges={"temperature": SamplingRange(.7, 1.), "top_p": SamplingRange(.8, .95), "top_k": SamplingRange(1, 20),
+                 "presence_penalty": SamplingRange(0., 2.)}),
+     checkpoints=(Checkpoint(
+         alias="qwen3.8-flash", repository=MODEL_ID, revision=REVISION, architecture=ARCHITECTURE,

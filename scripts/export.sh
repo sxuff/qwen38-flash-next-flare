@@ -7,7 +7,13 @@ set -uo pipefail
 . "$(dirname "$0")/config.sh"
 export PATH=/usr/local/cuda/bin:$PATH
 
-CACHE=${FLARE_PACKAGE_CACHE:-$HOME/.cache/flare/packages}
+default_cache=$HOME/.cache/flare/packages
+if [ -n "$RECIPES_COMMIT" ]; then
+  # Ignition prefers cores/ but retains the legacy packages/ location if it is already in use.
+  canonical=$HOME/.cache/flare/cores
+  if [ -d "$canonical" ] || [ ! -d "$default_cache" ]; then default_cache=$canonical; fi
+fi
+CACHE=${FLARE_PACKAGE_CACHE:-$default_cache}
 mkdir -p "$CACHE" "$(dirname "$PACKAGE_FILE")"
 free_gb=$(df -BG --output=avail "$CACHE" | tail -1 | tr -dc 0-9)
 echo "Profile $PROFILE: $FLARE_SRC at ${FLARE_COMMIT:0:12}, export flags: $EXPORT_FLAGS"
@@ -38,7 +44,7 @@ log=$(mktemp)
 start=$(date +%s)
 # Extra arguments pass through, e.g. --reuse-weights to skip rehashing the weights of an earlier export.
 # EXPORT_FLAGS comes from the profile in config.sh; flare-mtp-mixed is v1's export unchanged.
-.venv/bin/ignition export qwen3.8-flash --gpus 0 $EXPORT_FLAGS --verbose "$@" 2>&1 | tee "$log"
+ignition_export qwen3.8-flash --gpus 0 $EXPORT_FLAGS --verbose "$@" 2>&1 | tee "$log"
 status=${PIPESTATUS[0]}
 entry=$(sed -n 's/^Exported cache entry: //p' "$log" | tail -1)
 rm -f "$log"
@@ -46,5 +52,8 @@ echo "Export finished with status $status after $(( ($(date +%s) - start) / 60 )
 if [ "$status" -eq 0 ] && [ -n "$entry" ]; then
   echo "$entry" > "$PACKAGE_FILE"
   echo "Package: $entry (recorded in $PACKAGE_FILE)"
+elif [ "$status" -eq 0 ]; then
+  echo "Ignition completed but did not report a cache entry" >&2
+  exit 1
 fi
 exit $status

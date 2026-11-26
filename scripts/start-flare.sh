@@ -13,7 +13,10 @@ if [ "$PREFIX_CACHE_DISK_LIMIT" != 0 ]; then
   mkdir -p "$PREFIX_CACHE_DISK"
   DISK_FLAGS="--prefix-cache-disk '$PREFIX_CACHE_DISK' --prefix-cache-disk-limit $PREFIX_CACHE_DISK_LIMIT"
 fi
-CMD="FLARE_PREFILL_PRIORITY=$PREFILL_PRIORITY $FLARE_BIN run '$PACKAGE' --gpus 0 --served-model-name $SERVED_NAME --host $HOST --port $PORT $SERVE_FLAGS $DISK_FLAGS 2>&1 | tee $RUN_LOG; echo FLARE_EXITED >> $RUN_LOG"
+ENV_PREFIX="FLARE_PREFILL_PRIORITY=$PREFILL_PRIORITY"
+[ "${COLD_CHECKPOINT_PRIOR:-0}" != 0 ] && ENV_PREFIX="$ENV_PREFIX FLARE_COLD_CHECKPOINT_PRIOR=$COLD_CHECKPOINT_PRIOR"
+[ -n "${SPEC_WIDTH_BY_BATCH:-}" ] && ENV_PREFIX="$ENV_PREFIX FLARE_SPEC_WIDTH_BY_BATCH=$SPEC_WIDTH_BY_BATCH"
+CMD="$ENV_PREFIX $FLARE_BIN run '$PACKAGE' --gpus 0 --served-model-name $SERVED_NAME --host $HOST --port $PORT $SERVE_FLAGS $DISK_FLAGS 2>&1 | tee $RUN_LOG; echo FLARE_EXITED >> $RUN_LOG"
 
 spid=$(tmux -L flare display-message -p -t flare '#{pid}' 2>/dev/null || true)
 if [ -n "$spid" ]; then

@@ -96,7 +96,18 @@ memlock_ok() {
 
 flare_built() {
   [ -x "$FLARE_BIN" ] && [ "$(git -C "$FLARE_SRC" rev-parse HEAD 2>/dev/null)" = "$FLARE_COMMIT" ] || return 1
-  local p; for p in "$REPO_DIR/$PATCH_DIR"/*.patch; do git -C "$FLARE_SRC" apply --reverse --check "$p" 2>/dev/null || return 1; done
+  local p
+  if [ -n "$RECIPES_COMMIT" ]; then
+    [ -f "$FLARE_SRC/.venv/bin/ignition" ] &&
+      [ "$(git -C "$RECIPES_SRC" rev-parse HEAD 2>/dev/null)" = "$RECIPES_COMMIT" ] &&
+      git -C "$FLARE_SRC" apply --reverse --check "$REPO_DIR/$PATCH_DIR/core-prefill-priority.patch" &&
+      git -C "$FLARE_SRC" apply --reverse --check "$REPO_DIR/$PATCH_DIR/core-cold-checkpoint-prior.patch" &&
+      git -C "$FLARE_SRC" apply --reverse --check "$REPO_DIR/$PATCH_DIR/core-spec-width-by-batch.patch" &&
+      git -C "$RECIPES_SRC" apply --reverse --check "$REPO_DIR/$PATCH_DIR/recipes-topk-range.patch" &&
+      CUDA_VISIBLE_DEVICES='' "$FLARE_SRC/.venv/bin/python" -c 'import importlib.metadata as m, flare_heliopause, hyperflare_recipes; assert m.version("transformers") == "5.23.0"' || return 1
+  else
+    for p in "$REPO_DIR/$PATCH_DIR"/*.patch; do git -C "$FLARE_SRC" apply --reverse --check "$p" 2>/dev/null || return 1; done
+  fi
 }
 
 engine_step() {
@@ -145,7 +156,7 @@ weights_step() {
   # First use only: you approve your own development key and the NVIDIA Open Model Agreement
   # yourself (scripts/approve-key.sh:2-5). run.sh never answers that prompt for you.
   if [ ! -x "$FLARE_BIN" ] || ! package_ready; then plan "check that the package's signing key is approved in ~/.config/flare/trust.toml"; return; fi
-  local fp; fp=$("$FLARE_BIN" inspect --json "$PACKAGE" | python3 -c 'import json,sys; print(json.load(sys.stdin)["package"]["publisher"]["fingerprint"])')
+  local fp; fp=$("$FLARE_BIN" inspect --json "$PACKAGE" | python3 -c 'import json,sys; d=json.load(sys.stdin); print((d.get("core") or d["package"])["publisher"]["fingerprint"])')
   if grep -qF "$fp" "$HOME/.config/flare/trust.toml" 2>/dev/null; then ok "signing key approved: $fp"
   else fail "first use: approve the package's key and licence yourself with 'bash scripts/approve-key.sh' (README.md:164; Ctrl-C once the model loads), then run ./run.sh again"; fi
 }
